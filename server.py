@@ -1,6 +1,9 @@
 import os
 from typing import Any, Dict, Optional, Union
 from fastmcp import FastMCP, Context
+from fastmcp.server.auth import RemoteAuthProvider
+from fastmcp.server.auth.providers.jwt import JWTVerifier
+from fastmcp.server.dependencies import get_access_token, get_http_request
 import httpx
 from pydantic import BaseModel
 from sysmlv2 import *
@@ -9,12 +12,55 @@ SYSMLV2_URL = os.getenv("SYSMLV2_URL", "http://localhost:8080")
 READ_ONLY = os.getenv("READ_ONLY", "true").lower() in ("true", "1", "yes")
 MCPPATH = os.getenv("MCPPATH", "/mcp")
 
-mcp = FastMCP("SysMLv2 API")
+# Per-user OAuth via the flexo-mms-sso-auth-service; unset AUTH_ISSUER_URL keeps plain header passthrough.
+AUTH_ISSUER_URL = os.getenv("AUTH_ISSUER_URL", "").rstrip("/")
+MCP_BASE_URL = os.getenv("MCP_BASE_URL", "").rstrip("/")
+JWKS_URL = os.getenv("JWKS_URL", "")
+# Shared secret (the auth service's JWT_SECRET) to verify HS256 tokens instead of using JWKS
+JWT_SECRET = os.getenv("JWT_SECRET", "")
+JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "")
+JWT_ISSUER = os.getenv("JWT_ISSUER", "")
+JWT_AUDIENCE = os.getenv("JWT_AUDIENCE", "")
+
+
+def build_auth() -> Optional[RemoteAuthProvider]:
+    """OAuth resource-server config: validate auth-service JWTs and advertise it as authorization server."""
+    if not AUTH_ISSUER_URL:
+        return None
+    if not MCP_BASE_URL:
+        raise ValueError("MCP_BASE_URL must be set when AUTH_ISSUER_URL is set")
+
+    resource_url = f"{MCP_BASE_URL}{MCPPATH}"
+    audiences = [a.strip() for a in JWT_AUDIENCE.split(",") if a.strip()] or [resource_url]
+    if JWT_SECRET and JWKS_URL:
+        raise ValueError("Set either JWT_SECRET or JWKS_URL, not both")
+    if JWT_SECRET:
+        key = {"public_key": JWT_SECRET, "algorithm": JWT_ALGORITHM or "HS256"}
+    else:
+        key = {"jwks_uri": JWKS_URL or f"{AUTH_ISSUER_URL}/.well-known/jwks.json",
+               "algorithm": JWT_ALGORITHM or "RS256"}
+    verifier = JWTVerifier(
+        issuer=JWT_ISSUER or AUTH_ISSUER_URL,
+        audience=audiences if len(audiences) > 1 else audiences[0],
+        **key,
+    )
+    return RemoteAuthProvider(
+        token_verifier=verifier,
+        authorization_servers=[AUTH_ISSUER_URL],
+        base_url=MCP_BASE_URL,
+        resource_name="Flexo MMS SysMLv2",
+    )
+
+
+mcp = FastMCP("SysMLv2 API", auth=build_auth())
+
 
 def get_auth_header(ctx: Context) -> dict:
-    """Extract Authorization header from request context."""
-    headers = ctx.request_context.request.headers
-    auth_header = headers.get("authorization") or headers.get("Authorization")
+    """Authorization header to forward to the SysMLv2 API: the validated bearer token, else the raw header."""
+    access_token = get_access_token()
+    if access_token is not None:
+        return {"Authorization": f"Bearer {access_token.token}"}
+    auth_header = get_http_request().headers.get("authorization")
     if auth_header:
         return {"Authorization": auth_header}
     return {}

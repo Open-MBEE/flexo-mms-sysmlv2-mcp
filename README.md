@@ -5,7 +5,8 @@ A Model Context Protocol (MCP) server that provides access to the SysMLv2 API.
 ## Features
 
 - **Streamable HTTP Protocol**: Uses FastMCP's streamable HTTP transport for efficient bidirectional communication
-- **Authorization Forwarding**: Forwards Bearer tokens from MCP clients to the SysMLv2 API
+- **Per-user OAuth**: Optional OAuth 2.1 resource server backed by the Flexo MMS SSO auth service; validated user tokens are forwarded to the SysMLv2 API
+- **Authorization Forwarding**: Without OAuth configured, forwards Bearer tokens from MCP clients to the SysMLv2 API
 - **Read-Only Mode**: Optional read-only mode that only exposes GET endpoints
 
 ## Installation
@@ -23,6 +24,13 @@ The server is configured via environment variables:
 - `READ_ONLY`: Enable read-only mode, only exposing GET endpoints (default: `true`)
   - Accepted values: `true`, `1`, `yes` (case-insensitive)
 - `MCPPATH`: MCP endpoint path (default: `/mcp`)
+- `AUTH_ISSUER_URL`: Public URL of the SSO auth service (OAuth issuer, including context path). Enables OAuth when set
+- `MCP_BASE_URL`: Public base URL of this server; `MCP_BASE_URL` + `MCPPATH` is the OAuth resource. Required with OAuth
+- `JWKS_URL`: JWKS used to verify tokens (default: `AUTH_ISSUER_URL/.well-known/jwks.json`)
+- `JWT_SECRET`: Shared secret (the auth service's `JWT_SECRET`) used to verify tokens instead of JWKS; cannot be combined with `JWKS_URL`
+- `JWT_ALGORITHM`: Accepted signing algorithm (default: `HS256` with `JWT_SECRET`, otherwise `RS256`)
+- `JWT_ISSUER`: Expected `iss` claim; must equal the auth service's `JWT_DOMAIN` (default: `AUTH_ISSUER_URL`)
+- `JWT_AUDIENCE`: Comma-separated accepted audiences, any match (default: `MCP_BASE_URL` + `MCPPATH`)
 
 ## Usage
 
@@ -59,6 +67,13 @@ client = Client(
     "http://localhost:8000/mcp",
     headers={"Authorization": "Bearer your-token-here"}
 )
+```
+
+### Running Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
 ```
 
 ## Docker
@@ -145,13 +160,29 @@ When `READ_ONLY=true`, only GET operations are exposed as tools. This is useful 
 
 ## Authentication
 
-The server forwards Bearer tokens from MCP clients to the SysMLv2 API. To authenticate:
+### Per-user OAuth (recommended)
 
-1. Client sends request with `Authorization: Bearer <token>` header
-2. Server extracts the token from the MCP request context
-3. Server forwards the token in the `Authorization` header to the SysMLv2 API
+Set `AUTH_ISSUER_URL` and `MCP_BASE_URL` to make this server an OAuth 2.1 protected resource that uses the [Flexo MMS SSO auth service](https://github.com/Open-MBEE/flexo-mms-sso-auth-service) as its authorization server:
 
-This allows the SysMLv2 API to handle authentication and authorization independently.
+1. An unauthenticated MCP request gets `401` with a `WWW-Authenticate` header pointing at `/.well-known/oauth-protected-resource/mcp`, which names the auth service.
+2. The MCP client runs the authorization code + PKCE flow against the auth service; the user signs in with the configured SSO.
+3. The client calls this server with `Authorization: Bearer <jwt>`. The token's signature (RS256 via JWKS, or HS256 with `JWT_SECRET`), issuer, expiry and audience are checked.
+4. The same token is forwarded to the SysMLv2 API. It also carries the layer1 audience and the same `username`/`groups` claims as API-key tokens.
+
+The auth service must sign with RS256 (or with HS256 when `JWT_SECRET` is set here to the same secret) and list `MCP_BASE_URL` + `MCPPATH` in `FLEXO_OAUTH_RESOURCES` (comma-separated alongside other MCP servers), and the MCP client must be registered there (client id/secret, public client, Client ID Metadata Document, or dynamic registration). To also accept tokens from the auth service's API-key `/api/login`, add the layer1 audience to `JWT_AUDIENCE`.
+
+```bash
+docker run -p 8000:8000 \
+  -e SYSMLV2_URL=https://example.org/sysmlv2 \
+  -e AUTH_ISSUER_URL=https://example.org/sso \
+  -e MCP_BASE_URL=https://example.org/sysmlv2-mcp \
+  -e JWT_ISSUER=https://example.org/ \
+  flexo-mms-sysmlv2-mcp
+```
+
+### Passthrough
+
+When `AUTH_ISSUER_URL` is unset the server performs no validation and forwards the `Authorization` header from incoming MCP requests to the SysMLv2 API as-is.
 
 ## Architecture
 
@@ -177,7 +208,7 @@ The server includes comprehensive error handling:
 ## Development
 
 The server uses:
-- **FastMCP 2.x**: For MCP server implementation with streamable HTTP support
+- **FastMCP 4.x**: For MCP server implementation with streamable HTTP support and OAuth resource-server auth
 - **httpx**: For async HTTP client functionality
 - **Python 3.7+**: Required for async/await support
 
