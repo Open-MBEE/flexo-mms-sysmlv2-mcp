@@ -2,19 +2,19 @@ from pydantic import BaseModel, Field, ConfigDict
 from typing import Optional, Literal, Union
 
 class Identified(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
     
     id: str = Field(alias='@id')
 
 class BranchRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
     
     id: Optional[str] = Field(alias='@id')
     name: str
     head: Identified
 
 class Branch(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
     
     id: str = Field(alias='@id')
     name: str
@@ -25,7 +25,7 @@ class Branch(BaseModel):
     type: Literal['Branch'] = Field(default='Branch', alias='@type')
 
 class Project(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
     
     id: str = Field(alias='@id')
     name: str
@@ -35,7 +35,7 @@ class Project(BaseModel):
     type: Literal['Project'] = Field(default='Project', alias='@type')
 
 class ProjectRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
     
     id: Optional[str] = Field(alias='@id')
     name: str
@@ -44,7 +44,7 @@ class ProjectRequest(BaseModel):
 
 
 class Tag(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
     
     id: str = Field(alias='@id')
     name: str
@@ -55,14 +55,14 @@ class Tag(BaseModel):
     type: Literal["Tag"] = Field(default='Tag', alias='@type')
 
 class TagRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
     
     id: Optional[str] = Field(alias='@id')
     name: str
     taggedCommit: Identified
 
 class Commit(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
     
     id: str = Field(alias='@id')
     created: str
@@ -72,25 +72,25 @@ class Commit(BaseModel):
     type: Literal['Commit'] = Field(default='Commit', alias='@type')
 
 class Payload(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra='allow')
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True, extra='allow')
 
     id: str = Field(alias='@id')
     type: str = Field(alias='@type')
 
 class DataVersionRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
 
     payload: Optional[Payload]
     identity: Optional[Identified]
 
 class CommitRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
 
     type: Literal['Commit'] = Field(default='Commit', alias='@type')
     change: list[DataVersionRequest]
 
 class PrimitiveConstraint(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
     
     value: list[Union[str, int, float, bool, Identified]]
     operator: Literal['=', '>', '<', '>=', '<=']
@@ -98,13 +98,13 @@ class PrimitiveConstraint(BaseModel):
     property: str
     
 class CompositeConstraint(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
     
     constraint: list[PrimitiveConstraint]
     operator: Literal['and', 'or']
 
 class Query(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
     
     id: str = Field(alias='@id')
     owningProject: Identified
@@ -113,7 +113,7 @@ class Query(BaseModel):
     type: Literal['Query'] = Field(default='Query', alias='@type')
 
 class QueryRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
     
     select: list[str]
     where: PrimitiveConstraint

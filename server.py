@@ -1,6 +1,7 @@
 import os
 from typing import Any, Dict, Optional, Union
 from fastmcp import FastMCP, Context
+from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import RemoteAuthProvider
 from fastmcp.server.auth.providers.jwt import JWTVerifier
 from fastmcp.server.dependencies import get_access_token, get_http_request
@@ -92,21 +93,17 @@ async def make_request(
             elif method == "DELETE":
                 response = await client.delete(full_url, headers=headers, params=query_params)
             else:
-                return {"error": f"Unsupported method: {method}"}
+                raise ToolError(f"Unsupported method: {method}")
             response.raise_for_status()
-            
-            if response.headers.get("content-type", "").startswith("application/json"):
-                return response.json()
-            else:
-                return response.text
         except httpx.HTTPStatusError as e:
-            return {
-                "error": f"HTTP {e.response.status_code}",
-                "message": e.response.text,
-                "url": str(e.request.url)
-            }
-        except Exception as e:
-            return {"error": str(e)}
+            # raised rather than returned so the result isn't checked against the tool's output schema
+            raise ToolError(f"HTTP {e.response.status_code} from {e.request.url}: {e.response.text}") from e
+        except httpx.HTTPError as e:
+            raise ToolError(f"Request to {full_url} failed: {e}") from e
+
+    if response.headers.get("content-type", "").startswith("application/json"):
+        return response.json()
+    return response.text
 
 
 #@mcp.tool()
