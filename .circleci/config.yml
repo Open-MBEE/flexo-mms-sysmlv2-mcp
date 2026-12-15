@@ -1,0 +1,114 @@
+version: 2.1
+orbs:
+  docker: circleci/docker@4.0.1
+
+commands:
+  create_multiarch_builder:
+    description: Register QEMU for arm64 and create a buildx builder.
+    steps:
+      - run:
+          name: Login to Dockerhub
+          command: echo "$DOCKER_PASSWORD" | docker login -u "$DOCKER_USERNAME" --password-stdin
+      - run:
+          name: Create multi-arch builder
+          command: |
+            docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2@sha256:1b804311fe87047a4c96d38b4b3ef6f62fca8cd125265917a9e3dc3c996c39e6 --install arm64
+            docker buildx create --name multiarch --use || docker buildx use multiarch
+            docker buildx inspect --bootstrap
+
+jobs:
+  build_and_test:
+    docker:
+      - image: cimg/python:3.13
+    working_directory: /home/circleci/flexo-mms-sysmlv2-mcp
+    steps:
+      - checkout
+      - setup_remote_docker:
+          version: default
+      - restore_cache:
+          keys:
+            - pip-v1-{{ checksum "requirements.txt" }}-{{ checksum "requirements-dev.txt" }}
+            - pip-v1-
+      - run:
+          name: Install dependencies and run tests
+          command: |
+            python -m venv /tmp/venv
+            . /tmp/venv/bin/activate
+            pip install -r requirements-dev.txt
+            pytest --junitxml=test-results/junit.xml
+      - save_cache:
+          key: pip-v1-{{ checksum "requirements.txt" }}-{{ checksum "requirements-dev.txt" }}
+          paths:
+            - ~/.cache/pip
+      - store_test_results:
+          path: test-results
+      - run:
+          name: Verify Docker image builds
+          command: |
+            if [ -n "${DOCKER_USERNAME:-}" ] && [ -n "${DOCKER_PASSWORD:-}" ]; then
+              echo "$DOCKER_PASSWORD" | docker login -u "$DOCKER_USERNAME" --password-stdin
+            fi
+            docker build -t openmbee/flexo-mms-sysmlv2-mcp:test .
+
+  deploy_image:
+    description: Build the service image for amd64/arm64 and push it under the given tags.
+    parameters:
+      tags:
+        description: |
+          Comma-separated image tags to push, without the repository prefix.
+          Evaluated by the shell, so CircleCI env vars may be used.
+        type: string
+    executor:
+      name: docker/docker
+      image: cimg/base
+      tag: "2026.08"
+    working_directory: /home/circleci/flexo-mms-sysmlv2-mcp
+    environment:
+      IMAGE_REPO: openmbee/flexo-mms-sysmlv2-mcp
+    steps:
+      - checkout
+      - setup_remote_docker:
+          version: default
+      - create_multiarch_builder
+      - run:
+          name: Build and push multi-arch docker image
+          command: |
+            tag_args=()
+            for tag in $(echo "<< parameters.tags >>" | tr ',' ' '); do
+              tag_args+=(-t "$IMAGE_REPO:$tag")
+            done
+            docker buildx build --platform linux/amd64,linux/arm64 \
+              "${tag_args[@]}" \
+              --push .
+
+workflows:
+  build-test-deploy:
+    jobs:
+      - build_and_test:
+          filters:
+            tags:
+              only: /v[0-9.]+(-[\w-]+(\.[0-9]+)?)?/
+          context:
+            - DockerHub
+      - deploy_image:
+          name: deploy_snapshot
+          tags: "${CIRCLE_BRANCH#*/}-SNAPSHOT"
+          requires:
+            - build_and_test
+          filters:
+            branches:
+              only: /((release|hotfix|support)/[0-9.]+(-[\w-]+(\.[0-9]+)?)?|develop)/
+          context:
+            - DockerHub
+      - deploy_image:
+          name: deploy_release
+          tags: "${CIRCLE_TAG},latest"
+          requires:
+            - build_and_test
+          filters:
+            tags:
+              only: /v[0-9.]+(-[\w-]+(\.[0-9]+)?)?/
+            branches:
+              ignore: /.*/
+          context:
+            - DockerHub
